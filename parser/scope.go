@@ -1,8 +1,8 @@
 package parser
 
 import (
-	"github.com/dop251/goja/ast"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/ast"
+	"github.com/mind-vm/goja/unistring"
 )
 
 type _scope struct {

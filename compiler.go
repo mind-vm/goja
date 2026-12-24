@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/dop251/goja/token"
+	"github.com/mind-vm/goja/token"
 
-	"github.com/dop251/goja/ast"
-	"github.com/dop251/goja/file"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/ast"
+	"github.com/mind-vm/goja/file"
+	"github.com/mind-vm/goja/unistring"
 )
 
 type blockType int

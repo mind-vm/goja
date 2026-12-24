@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/dop251/goja/ftoa"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/ftoa"
+	"github.com/mind-vm/goja/unistring"
 )
 
 var (

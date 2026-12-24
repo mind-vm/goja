@@ -1,6 +1,22 @@
 goja
 ====
 
+**This is a fork of [dop251/goja](https://github.com/dop251/goja)** for programs that run scripts nobody vouches for,
+many in one process. It follows the original and adds limits that hold inside the process:
+
+| | |
+|---|---|
+| `Runtime.SetMemoryLimit(bytes)` | ends a script that holds more memory; what other Runtimes use does not count |
+| `Runtime.SetMaxNativeDepth(n)` | bounds recursion in built-ins, on by default; without it a nested array given to `join()` can end the process |
+| `Runtime.SetRegexpMatchTimeout(d)` | bounds the search of a regular expression, which `Interrupt` cannot reach |
+| `Runtime.Interrupt` | also stops built-ins that run for long, like `Array(4294967295).indexOf(1)` |
+
+The memory limit is on what a script holds, as an estimate that is mostly within a tenth of the heap. The process needs
+more: garbage and Go's collector come on top. In the tests, 143 scripts that try to break a limit of 64 MB took at most
+about 350 MB at their peak. See `limits.go` for how it works and `limits_attack_test.go` for the scripts.
+
+The module path is `github.com/mind-vm/goja`. The `master` branch is the original, `main` this fork.
+
 ECMAScript 5.1(+) implementation in Go.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/dop251/goja.svg)](https://pkg.go.dev/github.com/dop251/goja)

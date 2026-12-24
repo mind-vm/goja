@@ -3,9 +3,9 @@ package goja
 import (
 	"testing"
 
-	"github.com/dop251/goja/file"
-	"github.com/dop251/goja/parser"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/file"
+	"github.com/mind-vm/goja/parser"
+	"github.com/mind-vm/goja/unistring"
 )
 
 func TestTaggedTemplateArgExport(t *testing.T) {

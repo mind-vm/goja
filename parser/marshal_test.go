@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dop251/goja/ast"
+	"github.com/mind-vm/goja/ast"
 )
 
 func marshal(name string, children ...interface{}) interface{} {

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dop251/goja/parser"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/parser"
+	"github.com/mind-vm/goja/unistring"
 )
 
 type asciiString string

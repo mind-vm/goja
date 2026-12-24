@@ -3,7 +3,7 @@ package goja
 import (
 	"math"
 
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/unistring"
 )
 
 type iteratorHelperState uint8

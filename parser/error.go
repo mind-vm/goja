@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/dop251/goja/file"
-	"github.com/dop251/goja/token"
+	"github.com/mind-vm/goja/file"
+	"github.com/mind-vm/goja/token"
 )
 
 const (

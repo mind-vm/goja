@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/dop251/goja/parser"
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/parser"
+	"github.com/mind-vm/goja/unistring"
 )
 
 // JsonEncodable allows custom JSON encoding by JSON.stringify()

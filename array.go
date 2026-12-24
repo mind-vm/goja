@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"strconv"
 
-	"github.com/dop251/goja/unistring"
+	"github.com/mind-vm/goja/unistring"
 )
 
 type arrayIterObject struct {
