@@ -96,9 +96,10 @@ type limits struct {
 // It may only be called when the Runtime is not running.
 func (r *Runtime) SetMemoryLimit(bytes int64) {
 	r.lim.memory = max(bytes, 0)
-	r.lim.live, r.lim.measuredAt = 0, 0
 	if r.lim.memory > 0 {
-		r.lim.live = r.MemoryUsage()
+		// Not measured now, which would cost every short script more than all of
+		// its own work; taking it for full makes the first real check measure.
+		r.lim.live = r.lim.memory
 		r.lim.measuredAt = r.processAllocs()
 	}
 }

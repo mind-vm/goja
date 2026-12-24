@@ -150,6 +150,14 @@ func TestTheScriptCannotCatchTheLimit(t *testing.T) {
 	}
 }
 
+func TestTooDeepSaysSo(t *testing.T) {
+	_, err := New().RunString(`var a=[]; for(var i=0;i<1e5;i++) a=[a]; a.join()`)
+	var stack *StackOverflowError
+	if !errors.As(err, &stack) || err.Error() != "calls or values are nested too deep at join (native)" {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // A loop of a built-in that does not look at the limits is a hole. This keeps
 // the next version of goja from bringing one unnoticed.
 func TestEveryLoopOfABuiltinTicks(t *testing.T) {

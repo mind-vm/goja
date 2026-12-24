@@ -352,6 +352,14 @@ type StackOverflowError struct {
 	baseUncatchableException
 }
 
+// Error says what happened; the original has only the place.
+func (e *StackOverflowError) Error() string {
+	var b bytes.Buffer
+	b.WriteString("calls or values are nested too deep")
+	e.writeShortStack(&b)
+	return b.String()
+}
+
 func (e *InterruptedError) Value() interface{} {
 	return e.iface
 }
