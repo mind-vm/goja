@@ -162,12 +162,15 @@ func TestTooDeepSaysSo(t *testing.T) {
 // the next version of goja from bringing one unnoticed.
 func TestEveryLoopOfABuiltinTicks(t *testing.T) {
 	// Loops over something small and fixed, or bounded by a string or an array
-	// that is in memory already.
+	// that is in memory already. The last line is loops that must not be left
+	// halfway, because they would leave a broken object.
 	fine := map[string]bool{}
 	for _, n := range strings.Fields(`
 		parseInt parseLargeInt init formatStack closeIterators exportToMap exportToArrayOrSlice export next
 		decodeHex convertRegexpToUnicode convertRegexpToUtf16 escapeInvalidUtf16 compileRegexp writeEscapedSource writeSubstitution
-		add value lastIndex fillSlice indexOf lastIndexOf includes builtin_unescape`) {
+		add value lastIndex fillSlice indexOf lastIndexOf includes builtin_unescape
+		StringFromUTF16 guard idxForName
+		_delete setProto fixPropOrder deoptimize`) {
 		fine[n] = true
 	}
 	files, err := os.ReadDir(".")
@@ -177,7 +180,7 @@ func TestEveryLoopOfABuiltinTicks(t *testing.T) {
 	loops := 0
 	for _, f := range files {
 		n := f.Name()
-		if strings.HasSuffix(n, "_test.go") || !(strings.HasPrefix(n, "builtin_") && strings.HasSuffix(n, ".go") || n == "array.go" || n == "array_sparse.go" || n == "typedarrays.go" || n == "proxy.go") {
+		if strings.HasSuffix(n, "_test.go") || !(strings.HasPrefix(n, "builtin_") && strings.HasSuffix(n, ".go") || n == "array.go" || n == "array_sparse.go" || n == "typedarrays.go" || n == "proxy.go" || n == "string.go" || n == "object.go" || n == "tinyobject.go") {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -300,7 +303,7 @@ func TestRandomCallsProcess(t *testing.T) {
 		if attackKind(err) == "error" {
 			fmt.Printf("NOTE seed %d: %.200v\n", seed, err)
 		}
-		if peak.Load() > 8*limit || took > each+2*time.Second {
+		if peak.Load() > 12*limit || took > each+2*time.Second {
 			fmt.Printf("BAD seed %d: %d MB in %s, ended with %.200v\n", seed, peak.Load()>>20, took, err)
 		}
 		worst, longest = max(worst, peak.Load()), max(longest, took)

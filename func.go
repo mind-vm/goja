@@ -447,10 +447,12 @@ func (f *baseFuncObject) stringKeys(all bool, keys []Value) []Value {
 	keys = slices.Grow(keys, len(f.propNames))
 	if all {
 		for _, k := range f.propNames {
+			f.val.runtime.hold(2 * loopHold)
 			keys = append(keys, stringValueFromRaw(k))
 		}
 	} else {
 		for _, k := range f.propNames {
+			f.val.runtime.hold(2 * loopHold)
 			prop := f.getOwnPropStr(k)
 			if prop == nil {
 				// A lazy property whose key is reserved in propNames but whose value
@@ -757,6 +759,7 @@ func hasInstance(val *Object, v Value) bool {
 		o := val.self.getStr("prototype", nil)
 		if o1, ok := o.(*Object); ok {
 			for {
+				val.runtime.tick(loopTick)
 				v = v.self.proto()
 				if v == nil {
 					return false

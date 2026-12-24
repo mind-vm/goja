@@ -463,6 +463,7 @@ func (o *tinyObject) swap(int, int) {
 
 func (o *tinyObject) stringKeys(_ bool, keys []Value) []Value {
 	for _, k := range (*o.class.keys)[:o.class.keysLen] {
+		o.val.runtime.hold(2 * loopHold)
 		keys = append(keys, stringValueFromRaw(k))
 	}
 	return keys
@@ -586,6 +587,7 @@ func (o *tinyObject) export(ctx *objectExportCtx) any {
 	m := make(map[string]any, len(keys))
 	ctx.put(o.val, m)
 	for _, itemName := range keys {
+		o.val.runtime.tick(loopTick)
 		itemNameStr := itemName.String()
 		v := o.getStr(itemName.string(), nil)
 		if v != nil {

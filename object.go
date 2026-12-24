@@ -1114,6 +1114,7 @@ func (o *baseObject) export(ctx *objectExportCtx) interface{} {
 	m := make(map[string]interface{}, len(keys))
 	ctx.put(o.val, m)
 	for _, itemName := range keys {
+		o.val.runtime.tick(loopTick)
 		itemNameStr := itemName.String()
 		v := o.val.self.getStr(itemName.string(), nil)
 		if v != nil {
@@ -1142,6 +1143,7 @@ func genericExportToMap(o *Object, dst reflect.Value, typ reflect.Type, ctx *obj
 	}
 	r := o.runtime
 	for item, next := iter.next(); next != nil; item, next = next() {
+		o.runtime.tick(loopTick)
 		var kv reflect.Value
 		var err error
 		if needConvertKeys {
@@ -1196,6 +1198,7 @@ func exportToArrayOrSliceWithIterator(ir *iteratorRecord, o *Object, dst reflect
 		}
 		ctx.putTyped(o, typ, dst.Interface())
 		for i, val := range values {
+			o.runtime.tick(loopTick)
 			err = r.toReflectValue(val, dst.Index(i), ctx)
 			if err != nil {
 				return
@@ -1220,6 +1223,7 @@ func exportToArrayOrSliceWithIterator(ir *iteratorRecord, o *Object, dst reflect
 		}
 		ctx.putTyped(o, typ, dst.Interface())
 		for i := 0; i < l; i++ {
+			o.runtime.tick(loopTick)
 			val := nilSafe(o.self.getIdx(valueInt(i), nil))
 			err = r.toReflectValue(val, dst.Index(i), ctx)
 			if err != nil {
@@ -1522,10 +1526,12 @@ func (o *baseObject) stringKeys(all bool, keys []Value) []Value {
 	o.ensurePropOrder()
 	if all {
 		for _, k := range o.propNames {
+			o.val.runtime.hold(2 * loopHold)
 			keys = append(keys, stringValueFromRaw(k))
 		}
 	} else {
 		for _, k := range o.propNames {
+			o.val.runtime.hold(2 * loopHold)
 			prop := o.values[k]
 			if prop, ok := prop.(*valueProperty); ok && !prop.enumerable {
 				continue
@@ -1541,6 +1547,7 @@ func (o *baseObject) symbols(all bool, accum []Value) []Value {
 		iter := o.symValues.newIter()
 		if all {
 			for {
+				o.val.runtime.hold(2 * loopHold)
 				entry := iter.next()
 				if entry == nil {
 					break
@@ -1549,6 +1556,7 @@ func (o *baseObject) symbols(all bool, accum []Value) []Value {
 			}
 		} else {
 			for {
+				o.val.runtime.hold(2 * loopHold)
 				entry := iter.next()
 				if entry == nil {
 					break

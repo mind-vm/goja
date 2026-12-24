@@ -88,6 +88,8 @@ func (r *Runtime) builtinJSON_decodeValue(d *json.Decoder) (Value, error) {
 }
 
 func (r *Runtime) builtinJSON_decodeObject(d *json.Decoder) (*Object, error) {
+	r.enter()
+	defer r.leave1()
 	object := r.NewObject()
 	for {
 		r.hold(entryHold)
@@ -126,6 +128,8 @@ func (r *Runtime) builtinJSON_decodeObjectKey(d *json.Decoder) (string, bool, er
 }
 
 func (r *Runtime) builtinJSON_decodeArray(d *json.Decoder) (*Object, error) {
+	r.enter()
+	defer r.leave1()
 	var arrayValue []Value
 	for {
 		r.hold(loopHold)

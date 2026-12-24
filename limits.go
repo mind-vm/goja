@@ -52,8 +52,10 @@ const (
 	vmTick = tickStep / 16
 
 	// DefaultMaxNativeDepth is how deep built-ins may call each other, see
-	// SetMaxNativeDepth.
-	DefaultMaxNativeDepth = 3000
+	// SetMaxNativeDepth. Far less than the stack would hold, because the time Go
+	// takes to unwind nested panics grows with the square of the depth: half a
+	// second at this one, several at twice as much.
+	DefaultMaxNativeDepth = 1500
 	// maxPrototypeChain bounds the recursion of a property lookup.
 	maxPrototypeChain = 200
 	maxRelinks        = 500_000
@@ -183,6 +185,9 @@ func (r *Runtime) leave1() { r.lim.depth-- }
 // tick counts n bytes of work, roughly. It is cheap enough for every round of
 // every loop.
 func (r *Runtime) tick(n int) {
+	if r == nil {
+		return // an object made in Go that no Runtime has seen yet
+	}
 	if r.lim.work += n; r.lim.work >= tickStep || r.lim.work < 0 {
 		r.checkLimits()
 	}
@@ -190,6 +195,9 @@ func (r *Runtime) tick(n int) {
 
 // hold is tick for n bytes that a built-in keeps until it returns.
 func (r *Runtime) hold(n int) {
+	if r == nil {
+		return
+	}
 	r.lim.held += n
 	r.tick(n)
 }

@@ -12,7 +12,7 @@ many in one process. It follows the original and adds limits that hold inside th
 | `Runtime.Interrupt` | also stops built-ins that run for long, like `Array(4294967295).indexOf(1)` |
 
 The memory limit is on what a script holds, as an estimate that is mostly within a tenth of the heap. The process needs
-more: garbage and Go's collector come on top. In the tests, 143 scripts that try to break a limit of 64 MB took at most
+more: garbage and Go's collector come on top. In the tests, 147 scripts that try to break a limit of 64 MB took at most
 about 350 MB at their peak. See `limits.go` for how it works and `limits_attack_test.go` for the scripts.
 
 The module path is `github.com/mind-vm/goja`. The `goja` command is left out: it needs `goja_nodejs`, which works with
