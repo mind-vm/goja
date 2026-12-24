@@ -6,10 +6,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/go-sourcemap/sourcemap"
 	"github.com/mind-vm/goja/ast"
 	"github.com/mind-vm/goja/file"
 	"github.com/mind-vm/goja/token"
-	"github.com/go-sourcemap/sourcemap"
 )
 
 func (self *_parser) parseBlockStatement() *ast.BlockStatement {

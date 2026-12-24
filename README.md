@@ -15,7 +15,8 @@ The memory limit is on what a script holds, as an estimate that is mostly within
 more: garbage and Go's collector come on top. In the tests, 143 scripts that try to break a limit of 64 MB took at most
 about 350 MB at their peak. See `limits.go` for how it works and `limits_attack_test.go` for the scripts.
 
-The module path is `github.com/mind-vm/goja`. The `master` branch is the original, `main` this fork.
+The module path is `github.com/mind-vm/goja`. The `goja` command is left out: it needs `goja_nodejs`, which works with
+the types of the original only. The `master` branch is the original, `main` this fork.
 
 ECMAScript 5.1(+) implementation in Go.
 
