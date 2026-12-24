@@ -70,6 +70,7 @@ func (r *Runtime) _encode(uriString String, unescaped *[256]bool) String {
 	needed := false
 	l := 0
 	for {
+		r.tick(loopTick)
 		rn, _, err := reader.ReadRune()
 		if err != nil {
 			if err != io.EOF {
@@ -93,10 +94,12 @@ func (r *Runtime) _encode(uriString String, unescaped *[256]bool) String {
 		return uriString
 	}
 
+	r.reserve(l, 1)
 	buf := make([]byte, l)
 	i := 0
 	reader = uriString.Reader()
 	for {
+		r.tick(loopTick)
 		rn, _, err := reader.ReadRune()
 		if err == io.EOF {
 			break
@@ -105,6 +108,7 @@ func (r *Runtime) _encode(uriString String, unescaped *[256]bool) String {
 		if rn >= utf8.RuneSelf {
 			n := utf8.EncodeRune(utf8Buf, rn)
 			for _, b := range utf8Buf[:n] {
+				r.tick(loopTick)
 				buf[i] = '%'
 				buf[i+1] = hexUpper[b>>4]
 				buf[i+2] = hexUpper[b&15]
@@ -127,6 +131,7 @@ func (r *Runtime) _decode(sv String, reservedSet *[256]bool) String {
 	s := sv.String()
 	hexCount := 0
 	for i := 0; i < len(s); {
+		r.tick(loopTick)
 		switch s[i] {
 		case '%':
 			if i+2 >= len(s) || !ishex(s[i+1]) || !ishex(s[i+2]) {
@@ -150,6 +155,7 @@ func (r *Runtime) _decode(sv String, reservedSet *[256]bool) String {
 	j := 0
 	isUnicode := false
 	for i := 0; i < len(s); {
+		r.tick(loopTick)
 		ch := s[i]
 		switch ch {
 		case '%':
@@ -183,6 +189,7 @@ func (r *Runtime) _decode(sv String, reservedSet *[256]bool) String {
 
 	us := make([]rune, 0, len(s))
 	for len(t) > 0 {
+		r.hold(loopHold)
 		rn, size := utf8.DecodeRune(t)
 		if rn == utf8.RuneError {
 			if size != 3 || t[0] != 0xef || t[1] != 0xbf || t[2] != 0xbd {
@@ -244,6 +251,7 @@ func (r *Runtime) builtin_escape(call FunctionCall) Value {
 	var sb strings.Builder
 	l := s.Length()
 	for i := 0; i < l; i++ {
+		r.tick(loopTick)
 		r := s.CharAt(i)
 		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' ||
 			r == '@' || r == '*' || r == '_' || r == '+' || r == '-' || r == '.' || r == '/' {
@@ -277,6 +285,7 @@ func (r *Runtime) builtin_unescape(call FunctionCall) Value {
 		asciiBuf = make([]byte, 0, l)
 	}
 	for i := 0; i < l; {
+		r.hold(loopHold)
 		r := s.CharAt(i)
 		if r == '%' {
 			if i <= l-6 && s.CharAt(i+1) == 'u' {

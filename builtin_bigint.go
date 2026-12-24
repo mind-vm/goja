@@ -203,6 +203,10 @@ func numberToBigInt(v Value) *valueBigInt {
 	}
 }
 
+// maxBigIntDigits keeps the conversion, which nothing can interrupt, below a
+// second.
+const maxBigIntDigits = 500_000
+
 func stringToBigInt(str string) (*big.Int, error) {
 	if str == "" {
 		return big0, nil
@@ -220,6 +224,9 @@ func stringToBigInt(str string) (*big.Int, error) {
 	}
 	if base != 10 && len(str) > 0 && (str[0] == '-' || str[0] == '+') {
 		return nil, strconv.ErrSyntax
+	}
+	if len(str) > maxBigIntDigits {
+		return nil, strconv.ErrRange
 	}
 	var bigint big.Int
 	_, ok := bigint.SetString(str, base)

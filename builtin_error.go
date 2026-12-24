@@ -216,7 +216,7 @@ func writeErrorString(sb *StringBuilder, obj *Object) String {
 }
 
 func (r *Runtime) error_toString(call FunctionCall) Value {
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	val := writeErrorString(&sb, r.toObject(call.This))
 	if val != nil {
 		return val

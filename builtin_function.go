@@ -6,7 +6,7 @@ import (
 )
 
 func (r *Runtime) functionCtor(args []Value, proto *Object, async, generator bool) *Object {
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	if async {
 		if generator {
 			sb.WriteString(asciiString("(async function* anonymous("))
@@ -23,6 +23,7 @@ func (r *Runtime) functionCtor(args []Value, proto *Object, async, generator boo
 	if len(args) > 1 {
 		ar := args[:len(args)-1]
 		for i, arg := range ar {
+			r.tick(loopTick)
 			sb.WriteString(arg.toString())
 			if i < len(ar)-1 {
 				sb.WriteRune(',')
@@ -81,8 +82,10 @@ func (r *Runtime) createListFromArrayLike(a Value) []Value {
 		return arr.values
 	}
 	l := toLength(o.self.getStr("length", nil))
+	r.reserve(int(min(l, math.MaxInt32)), 16)
 	res := make([]Value, 0, l)
 	for k := int64(0); k < l; k++ {
+		r.hold(loopHold)
 		res = append(res, nilSafe(o.self.getIdx(valueInt(k), nil)))
 	}
 	return res
@@ -127,6 +130,8 @@ func (r *Runtime) boundCallable(target func(FunctionCall) Value, boundArgs []Val
 		this = _undefined
 	}
 	return func(call FunctionCall) Value {
+		r.enter()
+		defer r.leave1()
 		a := append(args, call.Arguments...)
 		return target(FunctionCall{
 			This:      this,
@@ -145,6 +150,8 @@ func (r *Runtime) boundConstruct(f *Object, target func([]Value, *Object) *Objec
 		copy(args, boundArgs[1:])
 	}
 	return func(fargs []Value, newTarget *Object) *Object {
+		r.enter()
+		defer r.leave1()
 		a := append(args, fargs...)
 		if newTarget == f {
 			newTarget = nil
@@ -204,7 +211,8 @@ lenNotInt:
 	bf.prototype = obj.self.proto()
 	v.self = bf
 
-	return v
+	// Two copies, one for calls and one for construction.
+	return r.keeps(v, append([]Value(nil), call.Arguments...))
 }
 
 func (r *Runtime) getThrower() *Object {

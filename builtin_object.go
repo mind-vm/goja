@@ -83,6 +83,7 @@ func (r *Runtime) object_getOwnPropertyDescriptors(call FunctionCall) Value {
 	o := call.Argument(0).ToObject(r)
 	result := r.newBaseObject(r.global.ObjectPrototype, classObject).val
 	for item, next := o.self.iterateKeys()(); next != nil; item, next = next() {
+		r.hold(entryHold)
 		var prop Value
 		if item.value == nil {
 			prop = o.getOwnProp(item.name)
@@ -211,12 +212,14 @@ func (r *Runtime) _defineProperties(o *Object, p Value) {
 	props := p.ToObject(r)
 	var list []propItem
 	for item, next := iterateEnumerableProperties(props)(); next != nil; item, next = next() {
+		r.hold(entryHold)
 		list = append(list, propItem{
 			name: item.name,
 			prop: r.toPropertyDescriptor(item.value),
 		})
 	}
 	for _, prop := range list {
+		r.tick(loopTick)
 		o.defineOwnProperty(prop.name, prop.prop, true)
 	}
 }
@@ -230,6 +233,7 @@ func (r *Runtime) object_create(call FunctionCall) Value {
 			r.typeErrorResult(true, "Object prototype may only be an Object or null: %s", arg.String())
 		}
 	}
+	r.checkPrototype(proto)
 	o := r.CreateObject(proto)
 
 	if props := call.Argument(1); props != _undefined {
@@ -266,6 +270,7 @@ func (r *Runtime) object_seal(call FunctionCall) Value {
 		}
 
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
+			r.tick(loopTick)
 			if prop, ok := item.value.(*valueProperty); ok && item.enumerable == _ENUM_UNKNOWN {
 				prop.configurable = false
 			} else {
@@ -284,6 +289,7 @@ func (r *Runtime) object_freeze(call FunctionCall) Value {
 		obj.self.preventExtensions(true)
 
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
+			r.tick(loopTick)
 			if prop, ok := item.value.(*valueProperty); ok && item.enumerable == _ENUM_UNKNOWN {
 				prop.configurable = false
 				if !prop.accessor {
@@ -323,6 +329,7 @@ func (r *Runtime) object_isSealed(call FunctionCall) Value {
 			return valueFalse
 		}
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
+			r.tick(loopTick)
 			var prop Value
 			if item.value == nil {
 				prop = obj.getOwnProp(item.name)
@@ -350,6 +357,7 @@ func (r *Runtime) object_isFrozen(call FunctionCall) Value {
 			return valueFalse
 		}
 		for item, next := obj.self.iterateKeys()(); next != nil; item, next = next() {
+			r.tick(loopTick)
 			var prop Value
 			if item.value == nil {
 				prop = obj.getOwnProp(item.name)
@@ -396,6 +404,7 @@ func (r *Runtime) object_entries(call FunctionCall) Value {
 	var values []Value
 
 	for item, next := iterateEnumerableStringProperties(obj)(); next != nil; item, next = next() {
+		r.hold(entryHold)
 		values = append(values, r.newArrayValues([]Value{item.name, item.value}))
 	}
 
@@ -408,6 +417,7 @@ func (r *Runtime) object_values(call FunctionCall) Value {
 	var values []Value
 
 	for item, next := iterateEnumerableStringProperties(obj)(); next != nil; item, next = next() {
+		r.hold(entryHold)
 		values = append(values, item.value)
 	}
 
@@ -428,6 +438,7 @@ func (r *Runtime) objectproto_isPrototypeOf(call FunctionCall) Value {
 	if v, ok := call.Argument(0).(*Object); ok {
 		o := call.This.ToObject(r)
 		for {
+			r.tick(loopTick)
 			v = v.self.proto()
 			if v == nil {
 				break
@@ -510,6 +521,7 @@ func (r *Runtime) setObjectProto(o, arg Value) {
 		}
 	}
 	if o, ok := o.(*Object); ok {
+		r.checkPrototype(proto)
 		o.self.setProto(proto, true)
 	}
 }
@@ -542,6 +554,7 @@ func (r *Runtime) lookupLegacyAccessor(call FunctionCall, setter bool) Value {
 	o := call.This.ToObject(r)
 	key := toPropertyKey(call.Argument(0))
 	for o != nil {
+		r.tick(loopTick)
 		if prop := o.getOwnProp(key); prop != nil {
 			if prop, ok := prop.(*valueProperty); ok && prop.accessor {
 				f := prop.getterFunc
@@ -583,9 +596,11 @@ func (r *Runtime) object_assign(call FunctionCall) Value {
 	to := call.Argument(0).ToObject(r)
 	if len(call.Arguments) > 1 {
 		for _, arg := range call.Arguments[1:] {
+			r.tick(loopTick)
 			if arg != _undefined && arg != _null {
 				source := arg.ToObject(r)
 				for item, next := iterateEnumerableProperties(source)(); next != nil; item, next = next() {
+					r.tick(loopTick)
 					to.setOwn(item.name, item.value, true)
 				}
 			}
@@ -615,6 +630,10 @@ func (r *Runtime) object_setPrototypeOf(call FunctionCall) Value {
 	r.checkObjectCoercible(o)
 	proto := r.toProto(call.Argument(1))
 	if o, ok := o.(*Object); ok {
+		if proto != nil {
+			r.countRelink()
+		}
+		r.checkPrototype(proto)
 		o.self.setProto(proto, true)
 	}
 
@@ -629,6 +648,7 @@ func (r *Runtime) object_fromEntries(call FunctionCall) Value {
 
 	iter := r.getIterator(o, nil)
 	iter.iterate(func(nextValue Value) {
+		r.hold(entryHold)
 		i0 := valueInt(0)
 		i1 := valueInt(1)
 
@@ -653,6 +673,7 @@ func (r *Runtime) groupBy(items, callback Value, propertyKeys bool) (keys []Valu
 	iter := r.getIterator(items, nil)
 	var k int64
 	iter.iterate(func(value Value) {
+		r.hold(entryHold)
 		key := nilSafe(fn(FunctionCall{This: _undefined, Arguments: []Value{value, intToValue(k)}}))
 		if propertyKeys {
 			key = toPropertyKey(key)
@@ -680,6 +701,7 @@ func (r *Runtime) object_groupBy(call FunctionCall) Value {
 	keys, groups := r.groupBy(call.Argument(0), call.Argument(1), true)
 	obj := r.newBaseObject(nil, classObject).val
 	for i, key := range keys {
+		r.hold(entryHold)
 		createDataPropertyOrThrow(obj, key, r.newArrayValues(groups[i]))
 	}
 	return obj

@@ -1166,6 +1166,10 @@ func (s *Symbol) getWeakMapRefs(create bool) *weakMapRefs {
 
 func exportValue(v Value, ctx *objectExportCtx) interface{} {
 	if obj, ok := v.(*Object); ok {
+		if r := obj.runtime; r != nil {
+			r.enter()
+			defer r.leave1()
+		}
 		return obj.self.export(ctx)
 	}
 	return v.Export()

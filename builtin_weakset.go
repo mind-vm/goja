@@ -72,10 +72,12 @@ func (r *Runtime) builtin_newWeakSet(args []Value, newTarget *Object) *Object {
 				ir := r.getIterator(arg, nil)
 				if stdArr != nil && ir.nextRes != nil {
 					for _, v := range stdArr.values {
+						r.hold(entryHold)
 						wso.s.set(r.weakSetValueRefs(v), nil)
 					}
 				} else {
 					ir.iterate(func(item Value) {
+						r.hold(entryHold)
 						wso.s.set(r.weakSetValueRefs(item), nil)
 					})
 				}
@@ -87,10 +89,12 @@ func (r *Runtime) builtin_newWeakSet(args []Value, newTarget *Object) *Object {
 				ir := r.getIterator(arg, nil)
 				if stdArr != nil && ir.nextRes != nil {
 					for _, item := range stdArr.values {
+						r.tick(loopTick)
 						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
 					}
 				} else {
 					ir.iterate(func(item Value) {
+						r.hold(entryHold)
 						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
 					})
 				}

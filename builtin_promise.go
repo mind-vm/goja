@@ -31,6 +31,7 @@ type PromiseRejectionTracker func(p *Promise, operation PromiseRejectionOperatio
 
 type jobCallback struct {
 	callback func(FunctionCall) Value
+	fn       Value // what callback calls, for the measurement of memory
 }
 
 type promiseCapability struct {
@@ -85,7 +86,7 @@ func (p *Promise) toValue(r *Runtime) Value {
 func (p *Promise) createResolvingFunctions() (resolve, reject *Object) {
 	r := p.val.runtime
 	alreadyResolved := false
-	return p.val.runtime.newNativeFunc(func(call FunctionCall) Value {
+	return r.keeps(r.newNativeFunc(func(call FunctionCall) Value {
 			if alreadyResolved {
 				return _undefined
 			}
@@ -103,21 +104,21 @@ func (p *Promise) createResolvingFunctions() (resolve, reject *Object) {
 					return p.reject(ex.val)
 				}
 				if call, ok := assertCallable(thenAction); ok {
-					job := r.newPromiseResolveThenableJob(p, resolution, &jobCallback{callback: call})
-					r.enqueuePromiseJob(job)
+					job := r.newPromiseResolveThenableJob(p, resolution, &jobCallback{callback: call, fn: thenAction})
+					r.enqueuePromiseJob(job, p, resolution, thenAction)
 					return _undefined
 				}
 			}
 			return p.fulfill(resolution)
-		}, "", 1),
-		p.val.runtime.newNativeFunc(func(call FunctionCall) Value {
+		}, "", 1), p),
+		r.keeps(r.newNativeFunc(func(call FunctionCall) Value {
 			if alreadyResolved {
 				return _undefined
 			}
 			alreadyResolved = true
 			reason := call.Argument(0)
 			return p.reject(reason)
-		}, "", 1)
+		}, "", 1), p)
 }
 
 func (p *Promise) reject(reason Value) Value {
@@ -162,13 +163,13 @@ func (p *Promise) addReactions(fulfillReaction *promiseReaction, rejectReaction 
 		p.fulfillReactions = append(p.fulfillReactions, fulfillReaction)
 		p.rejectReactions = append(p.rejectReactions, rejectReaction)
 	case PromiseStateFulfilled:
-		r.enqueuePromiseJob(r.newPromiseReactionJob(fulfillReaction, p.result))
+		r.enqueuePromiseJob(r.newPromiseReactionJob(fulfillReaction, p.result), fulfillReaction, p.result)
 	default:
 		reason := p.result
 		if !p.handled {
 			r.trackPromiseRejection(p, PromiseRejectionHandle)
 		}
-		r.enqueuePromiseJob(r.newPromiseReactionJob(rejectReaction, reason))
+		r.enqueuePromiseJob(r.newPromiseReactionJob(rejectReaction, reason), rejectReaction, reason)
 	}
 	p.handled = true
 }
@@ -187,13 +188,15 @@ func (r *Runtime) newPromiseResolveThenableJob(p *Promise, thenable Value, then 
 	}
 }
 
-func (r *Runtime) enqueuePromiseJob(job func()) {
+func (r *Runtime) enqueuePromiseJob(job func(), refs ...any) {
+	r.jobRefs = append(r.jobRefs, refs)
 	r.jobQueue = append(r.jobQueue, job)
 }
 
 func (r *Runtime) triggerPromiseReactions(reactions []*promiseReaction, argument Value) {
 	for _, reaction := range reactions {
-		r.enqueuePromiseJob(r.newPromiseReactionJob(reaction, argument))
+		r.tick(loopTick)
+		r.enqueuePromiseJob(r.newPromiseReactionJob(reaction, argument), reaction, argument)
 	}
 }
 
@@ -314,10 +317,10 @@ func (r *Runtime) newPromiseCapability(c *Object) *promiseCapability {
 func (r *Runtime) performPromiseThen(p *Promise, onFulfilled, onRejected Value, resultCapability *promiseCapability) Value {
 	var onFulfilledJobCallback, onRejectedJobCallback *jobCallback
 	if f, ok := assertCallable(onFulfilled); ok {
-		onFulfilledJobCallback = &jobCallback{callback: f}
+		onFulfilledJobCallback = &jobCallback{callback: f, fn: onFulfilled}
 	}
 	if f, ok := assertCallable(onRejected); ok {
-		onRejectedJobCallback = &jobCallback{callback: f}
+		onRejectedJobCallback = &jobCallback{callback: f, fn: onRejected}
 	}
 	fulfillReaction := &promiseReaction{
 		capability: resultCapability,
@@ -369,6 +372,7 @@ func (r *Runtime) promiseProto_finally(call FunctionCall) Value {
 			valueThunk := r.newNativeFunc(func(call FunctionCall) Value {
 				return value
 			}, "", 0)
+			r.keeps(valueThunk, value)
 			return r.invoke(promise, "then", valueThunk)
 		}, "", 1)
 
@@ -379,8 +383,11 @@ func (r *Runtime) promiseProto_finally(call FunctionCall) Value {
 			thrower := r.newNativeFunc(func(call FunctionCall) Value {
 				panic(reason)
 			}, "", 0)
+			r.keeps(thrower, reason)
 			return r.invoke(promise, "then", thrower)
 		}, "", 1)
+		r.keeps(thenFinally.(*Object), onFinally, c)
+		r.keeps(catchFinally.(*Object), onFinally, c)
 	}
 	return r.invoke(promise, "then", thenFinally, catchFinally)
 }
@@ -412,6 +419,7 @@ func (r *Runtime) promise_all(call FunctionCall) Value {
 		var values []Value
 		remainingElementsCount := 1
 		iter.iterate(func(nextValue Value) {
+			r.hold(entryHold)
 			index := len(values)
 			values = append(values, _undefined)
 			nextPromise := promiseResolve(FunctionCall{This: c, Arguments: []Value{nilSafe(nextValue)}})
@@ -428,6 +436,7 @@ func (r *Runtime) promise_all(call FunctionCall) Value {
 				}
 				return _undefined
 			}, "", 1)
+			r.keeps(onFulfilled, &values, pcap)
 			remainingElementsCount++
 			r.invoke(nextPromise, "then", onFulfilled, pcap.rejectObj)
 		})
@@ -449,12 +458,13 @@ func (r *Runtime) promise_allSettled(call FunctionCall) Value {
 		var values []Value
 		remainingElementsCount := 1
 		iter.iterate(func(nextValue Value) {
+			r.hold(entryHold)
 			index := len(values)
 			values = append(values, _undefined)
 			nextPromise := promiseResolve(FunctionCall{This: c, Arguments: []Value{nilSafe(nextValue)}})
 			alreadyCalled := false
 			reaction := func(status Value, valueKey unistring.String) *Object {
-				return r.newNativeFunc(func(call FunctionCall) Value {
+				return r.keeps(r.newNativeFunc(func(call FunctionCall) Value {
 					if alreadyCalled {
 						return _undefined
 					}
@@ -468,7 +478,7 @@ func (r *Runtime) promise_allSettled(call FunctionCall) Value {
 						pcap.resolve(r.newArrayValues(values))
 					}
 					return _undefined
-				}, "", 1)
+				}, "", 1), &values, pcap)
 			}
 			onFulfilled := reaction(asciiString("fulfilled"), "value")
 			onRejected := reaction(asciiString("rejected"), "reason")
@@ -493,6 +503,7 @@ func (r *Runtime) promise_any(call FunctionCall) Value {
 		var errors []Value
 		remainingElementsCount := 1
 		iter.iterate(func(nextValue Value) {
+			r.hold(entryHold)
 			index := len(errors)
 			errors = append(errors, _undefined)
 			nextPromise := promiseResolve(FunctionCall{This: c, Arguments: []Value{nilSafe(nextValue)}})
@@ -510,6 +521,7 @@ func (r *Runtime) promise_any(call FunctionCall) Value {
 				return _undefined
 			}, "", 1)
 
+			r.keeps(onRejected, &errors, pcap)
 			remainingElementsCount++
 			r.invoke(nextPromise, "then", pcap.resolveObj, onRejected)
 		})
@@ -529,6 +541,7 @@ func (r *Runtime) promise_race(call FunctionCall) Value {
 		promiseResolve := r.toCallable(c.self.getStr("resolve", nil))
 		iter := r.getIterator(call.Argument(0), nil)
 		iter.iterate(func(nextValue Value) {
+			r.hold(entryHold)
 			nextPromise := promiseResolve(FunctionCall{This: c, Arguments: []Value{nilSafe(nextValue)}})
 			r.invoke(nextPromise, "then", pcap.resolveObj, pcap.rejectObj)
 		})

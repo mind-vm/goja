@@ -182,6 +182,7 @@ func (r *Runtime) setProto_forEach(call FunctionCall) Value {
 	t := call.Argument(1)
 	iter := so.m.newIter()
 	for {
+		r.tick(loopTick)
 		entry := iter.next()
 		if entry == nil {
 			break
@@ -227,6 +228,7 @@ func (r *Runtime) setProto_difference(call FunctionCall) Value {
 		so.m.copyTo(result.m)
 		iter := so.m.newIter()
 		for {
+			r.tick(loopTick)
 			entry := iter.next()
 			if entry == nil {
 				break
@@ -257,6 +259,7 @@ func (r *Runtime) setProto_intersection(call FunctionCall) Value {
 	if so.m.size <= otherRecord.size {
 		iter := so.m.newIter()
 		for {
+			r.hold(entryHold)
 			entry := iter.next()
 			if entry == nil {
 				break
@@ -287,6 +290,7 @@ func (r *Runtime) setProto_isDisjointFrom(call FunctionCall) Value {
 	if so.m.size <= otherRecord.size {
 		iter := so.m.newIter()
 		for {
+			r.tick(loopTick)
 			entry := iter.next()
 			if entry == nil {
 				break
@@ -323,6 +327,7 @@ func (r *Runtime) setProto_isSubsetOf(call FunctionCall) Value {
 
 	iter := so.m.newIter()
 	for {
+		r.tick(loopTick)
 		entry := iter.next()
 		if entry == nil {
 			break
@@ -425,10 +430,12 @@ func (r *Runtime) builtin_newSet(args []Value, newTarget *Object) *Object {
 				ir := r.getIterator(arg, nil)
 				if stdArr != nil && ir.nextRes != nil {
 					for _, v := range stdArr.values {
+						r.hold(entryHold)
 						so.m.set(v, nil)
 					}
 				} else {
 					ir.iterate(func(item Value) {
+						r.hold(entryHold)
 						so.m.set(item, nil)
 					})
 				}
@@ -440,10 +447,12 @@ func (r *Runtime) builtin_newSet(args []Value, newTarget *Object) *Object {
 				ir := r.getIterator(arg, nil)
 				if stdArr != nil && ir.nextRes != nil {
 					for _, item := range stdArr.values {
+						r.tick(loopTick)
 						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
 					}
 				} else {
 					ir.iterate(func(item Value) {
+						r.hold(entryHold)
 						adderFn(FunctionCall{This: o, Arguments: []Value{item}})
 					})
 				}

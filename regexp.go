@@ -19,6 +19,7 @@ type regexp2MatchCache struct {
 type regexp2Wrapper struct {
 	rx    *regexp2.Regexp
 	cache *regexp2MatchCache
+	r     *Runtime // whose limits hold; nil until an object is made of it
 }
 
 // Not goroutine-safe. Use regexpPattern.clone()
@@ -107,6 +108,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 	if cache := r.cache; cache != nil && cache.posMap == nil && cache.target.SameAs(s) {
 		runes = cache.runes
 	} else {
+		r.reserveRunes(s)
 		runes = s.utf16Runes()
 	}
 	var result regexpResult
@@ -115,6 +117,9 @@ func (r *regexp2Wrapper) findSubmatchIndexUTF16(s String, start int, doCache boo
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
 	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+		if r.r != nil {
+			r.r.hold(matchHold + 16*match.GroupCount())
+		}
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -160,6 +165,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 		runes, posMap = cache.runes, cache.posMap
 		mappedStart, splitPair = posMapReverseLookup(posMap, start)
 	} else {
+		r.reserveRunes(s)
 		posMap, runes, mappedStart, splitPair = buildPosMap(&lenientUtf16Decoder{utf16Reader: s.utf16Reader()}, s.Length(), start)
 	}
 	if splitPair {
@@ -171,6 +177,9 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 	// FindRunesMatchStartingAt keeps the match state inside regexp2's runner
 	// pool, avoiding the per-call Match and match text allocations.
 	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+		if r.r != nil {
+			r.r.hold(matchHold + 16*match.GroupCount())
+		}
 		matched = true
 		groupCount := match.GroupCount()
 		result = regexpResult{
@@ -209,6 +218,7 @@ func (r *regexp2Wrapper) findSubmatchIndexUnicode(s String, start int, doCache b
 }
 
 func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, sticky bool) []regexpResult {
+	r.reserveRunes(s)
 	runes := s.utf16Runes()
 	if limit < 0 {
 		limit = len(runes) + 1
@@ -217,6 +227,9 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUTF16(s String, start, limit int, s
 	var names []string
 	var flat []int
 	err := r.rx.FindRunesMatches(runes, start, func(match regexp2.MatchView) bool {
+		if r.r != nil {
+			r.r.hold(matchHold + 16*match.GroupCount())
+		}
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
@@ -312,6 +325,7 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, lim
 		runes, posMap = cache.runes, cache.posMap
 		mappedStart, splitPair = posMapReverseLookup(posMap, start)
 	} else {
+		r.reserveRunes(s)
 		posMap, runes, mappedStart, splitPair = buildPosMap(&lenientUtf16Decoder{utf16Reader: s.utf16Reader()}, s.Length(), start)
 	}
 
@@ -325,6 +339,9 @@ func (r *regexp2Wrapper) findAllSubmatchIndexUnicode(s unicodeString, start, lim
 	var names []string
 	var flat []int
 	err := r.rx.FindRunesMatches(runes, mappedStart, func(match regexp2.MatchView) bool {
+		if r.r != nil {
+			r.r.hold(matchHold + 16*match.GroupCount())
+		}
 		var result regexpResult
 		if groupCount := match.GroupCount(); groupCount > 1 {
 			if names == nil {
@@ -565,4 +582,15 @@ func (r *regexpObject) setOwnSym(name *Symbol, value Value, throw bool) bool {
 		}
 	}
 	return res
+}
+
+// matchHold is what one match counts for, besides its groups.
+const matchHold = 96
+
+func (r *regexp2Wrapper) reserveRunes(s String) {
+	if r.r != nil {
+		n := s.Length()
+		r.r.reserve(n, 4)
+		r.r.lim.held -= n * 4 // kept by the wrapper, or garbage in a moment
+	}
 }

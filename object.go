@@ -985,6 +985,8 @@ func (o *baseObject) getPrivateEnv(typ *privateEnvType, create bool) *privateEle
 }
 
 func (o *Object) tryPrimitive(methodName unistring.String) Value {
+	o.runtime.enter()
+	defer o.runtime.leave1()
 	if method, ok := o.self.getStr(methodName, nil).(*Object); ok {
 		if call, ok := method.self.assertCallable(); ok {
 			v := call(FunctionCall{

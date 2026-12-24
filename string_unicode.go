@@ -48,6 +48,7 @@ type lenientUtf16Decoder struct {
 // (and therefore cannot be represented as UTF-8) or never expected to be exported to Go. See also
 // StringFromUTF16.
 type StringBuilder struct {
+	r              *Runtime // whose limits hold; nil for none
 	asciiBuilder   strings.Builder
 	unicodeBuilder unicodeStringBuilder
 }
@@ -243,6 +244,9 @@ func (b *StringBuilder) ascii() bool {
 }
 
 func (b *StringBuilder) WriteString(s String) {
+	if b.r != nil {
+		b.r.hold(s.Length() * 2)
+	}
 	a, u := devirtualizeString(s)
 	if u != nil {
 		b.switchToUnicode(u.Length())
@@ -285,6 +289,9 @@ func (b *StringBuilder) writeASCII(s string) {
 }
 
 func (b *StringBuilder) WriteRune(r rune) {
+	if b.r != nil {
+		b.r.hold(2)
+	}
 	if r < utf8.RuneSelf {
 		if b.ascii() {
 			b.asciiBuilder.WriteByte(byte(r))
@@ -311,6 +318,10 @@ func (b *StringBuilder) String() String {
 }
 
 func (b *StringBuilder) Grow(n int) {
+	if b.r != nil {
+		b.r.reserveString(n)
+		b.r.lim.held -= max(n, 0) * 2 // counted when it is written
+	}
 	if b.ascii() {
 		b.asciiBuilder.Grow(toStringLen(n))
 	} else {
@@ -341,6 +352,9 @@ func (b *StringBuilder) switchToUnicode(extraLen int) {
 }
 
 func (b *StringBuilder) WriteSubstring(source String, start int, end int) {
+	if b.r != nil {
+		b.r.hold((end - start) * 2)
+	}
 	a, us := devirtualizeString(source)
 	if us == nil {
 		if b.ascii() {

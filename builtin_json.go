@@ -90,6 +90,7 @@ func (r *Runtime) builtinJSON_decodeValue(d *json.Decoder) (Value, error) {
 func (r *Runtime) builtinJSON_decodeObject(d *json.Decoder) (*Object, error) {
 	object := r.NewObject()
 	for {
+		r.hold(entryHold)
 		key, end, err := r.builtinJSON_decodeObjectKey(d)
 		if err != nil {
 			return nil, err
@@ -127,6 +128,7 @@ func (r *Runtime) builtinJSON_decodeObjectKey(d *json.Decoder) (string, bool, er
 func (r *Runtime) builtinJSON_decodeArray(d *json.Decoder) (*Object, error) {
 	var arrayValue []Value
 	for {
+		r.hold(loopHold)
 		tok, err := d.Token()
 		if err != nil {
 			return nil, err
@@ -146,12 +148,15 @@ func (r *Runtime) builtinJSON_decodeArray(d *json.Decoder) (*Object, error) {
 }
 
 func (r *Runtime) builtinJSON_reviveWalk(reviver func(FunctionCall) Value, holder *Object, name Value) Value {
+	r.enter()
+	defer r.leave1()
 	value := nilSafe(holder.get(name, nil))
 
 	if object, ok := value.(*Object); ok {
 		if isArray(object) {
 			length := toLength(object.self.getStr("length", nil))
 			for index := int64(0); index < length; index++ {
+				r.hold(entryHold)
 				name := asciiString(strconv.FormatInt(index, 10))
 				value := r.builtinJSON_reviveWalk(reviver, object, name)
 				if value == _undefined {
@@ -162,6 +167,7 @@ func (r *Runtime) builtinJSON_reviveWalk(reviver func(FunctionCall) Value, holde
 			}
 		} else {
 			for _, name := range object.self.stringKeys(false, nil) {
+				r.hold(entryHold)
 				value := r.builtinJSON_reviveWalk(reviver, object, name)
 				if value == _undefined {
 					object.self.deleteStr(name.string(), false)
@@ -185,6 +191,7 @@ type _builtinJSON_stringifyContext struct {
 	gap, indent      string
 	buf              bytes.Buffer
 	allAscii         bool
+	held             int // of buf, as told to the limits
 }
 
 func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
@@ -198,9 +205,11 @@ func (r *Runtime) builtinJSON_stringify(call FunctionCall) Value {
 		if isArray(replacer) {
 			length := toLength(replacer.self.getStr("length", nil))
 			seen := map[string]bool{}
+			r.reserve(int(min(length, math.MaxInt32)), 16)
 			propertyList := make([]Value, length)
 			length = 0
 			for index := range propertyList {
+				r.tick(loopTick)
 				var name string
 				value := replacer.self.getIdx(valueInt(int64(index)), nil)
 				switch v := value.(type) {
@@ -287,6 +296,12 @@ func (ctx *_builtinJSON_stringifyContext) do(v Value) bool {
 }
 
 func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
+	ctx.r.enter()
+	defer ctx.r.leave1()
+	if n := ctx.buf.Len(); n-ctx.held >= 1024 {
+		ctx.r.hold(n - ctx.held)
+		ctx.held = n
+	}
 	value := nilSafe(holder.get(key, nil))
 
 	switch value.(type) {
@@ -358,6 +373,8 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 			ctx.buf.WriteString("false")
 		}
 	case String:
+		ctx.r.reserve(value1.Length(), 1)
+		ctx.r.lim.held -= value1.Length()
 		ctx.quote(value1)
 	case valueInt:
 		ctx.buf.WriteString(value.String())
@@ -377,6 +394,7 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 			return true
 		}
 		for _, object := range ctx.stack {
+			ctx.r.tick(loopTick)
 			if value1.SameAs(object) {
 				ctx.r.typeErrorResult(true, "Converting circular structure to JSON")
 			}
@@ -422,6 +440,7 @@ func (ctx *_builtinJSON_stringifyContext) ja(array *Object) {
 	}
 
 	for i := int64(0); i < length; i++ {
+		ctx.r.tick(loopTick)
 		if !ctx.str(asciiString(strconv.FormatInt(i, 10)), array) {
 			ctx.buf.WriteString("null")
 		}
@@ -464,6 +483,7 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 
 	empty := true
 	for _, name := range props {
+		ctx.r.tick(loopTick)
 		off := ctx.buf.Len()
 		if !empty {
 			ctx.buf.WriteString(separator)
@@ -500,6 +520,7 @@ func (ctx *_builtinJSON_stringifyContext) quote(str String) {
 	ctx.buf.WriteByte('"')
 	reader := &lenientUtf16Decoder{utf16Reader: str.utf16Reader()}
 	for {
+		ctx.r.tick(loopTick)
 		r, _, err := reader.ReadRune()
 		if err != nil {
 			break

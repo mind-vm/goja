@@ -64,6 +64,9 @@ type baseFuncObject struct {
 	// If the attributes change, these are set to nil and the property is added to baseObject.values as normal.
 	lenProp, nameProp Value
 
+	// refs are values callFn holds in its closure, see Runtime.keeps.
+	refs []any
+
 	callFn      func(FunctionCall) Value
 	constructFn func(args []Value, newTarget *Object) *Object
 }
@@ -793,10 +796,13 @@ func (f *nativeFuncObject) vmCall(vm *vm, n int) {
 		vm.pushCtx()
 		vm.prg = nil
 		vm.sb = vm.sp - n // so that [sb-1] points to the callee
+		held := vm.r.lim.held
 		ret := f.callFn(FunctionCall{
 			Arguments: vm.stack[vm.sp-n : vm.sp],
 			This:      vm.stack[vm.sp-n-2],
 		})
+		vm.r.lim.held = held
+		vm.r.tickResult(ret)
 		if ret == nil {
 			ret = _undefined
 		}
@@ -810,6 +816,8 @@ func (f *nativeFuncObject) vmCall(vm *vm, n int) {
 }
 
 func (f *boundFuncObject) hasInstance(v Value) bool {
+	f.val.runtime.enter()
+	defer f.val.runtime.leave1()
 	return instanceOfOperator(v, f.wrapped)
 }
 

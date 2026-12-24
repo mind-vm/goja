@@ -86,6 +86,7 @@ func (r *Runtime) math_hypot(call FunctionCall) Value {
 	var hasNaN bool
 	absValues := make([]float64, 0, len(call.Arguments))
 	for _, v := range call.Arguments {
+		r.hold(loopHold)
 		arg := v.ToFloat()
 		if math.IsNaN(arg) {
 			hasNaN = true
@@ -111,6 +112,7 @@ func (r *Runtime) math_hypot(call FunctionCall) Value {
 	// Normalize the numbers to the largest one to avoid overflow.
 	var sum, compensation float64
 	for _, n := range absValues {
+		r.tick(loopTick)
 		n /= max
 		summand := n*n - compensation
 		preliminary := sum + summand
@@ -146,6 +148,7 @@ func (r *Runtime) math_max(call FunctionCall) Value {
 	result := math.Inf(-1)
 	args := call.Arguments
 	for i, arg := range args {
+		r.tick(loopTick)
 		n := arg.ToFloat()
 		if math.IsNaN(n) {
 			args = args[i+1:]
@@ -159,6 +162,7 @@ func (r *Runtime) math_max(call FunctionCall) Value {
 NaNLoop:
 	// All arguments still need to be coerced to number according to the specs.
 	for _, arg := range args {
+		r.tick(loopTick)
 		arg.ToFloat()
 	}
 	return _NaN
@@ -168,6 +172,7 @@ func (r *Runtime) math_min(call FunctionCall) Value {
 	result := math.Inf(1)
 	args := call.Arguments
 	for i, arg := range args {
+		r.tick(loopTick)
 		n := arg.ToFloat()
 		if math.IsNaN(n) {
 			args = args[i+1:]
@@ -181,6 +186,7 @@ func (r *Runtime) math_min(call FunctionCall) Value {
 NaNLoop:
 	// All arguments still need to be coerced to number according to the specs.
 	for _, arg := range args {
+		r.tick(loopTick)
 		arg.ToFloat()
 	}
 	return _NaN
@@ -292,6 +298,7 @@ func (r *Runtime) math_sumPrecise(call FunctionCall) Value {
 	var sum exactSum
 	var count int64
 	iter.iterate(func(next Value) {
+		r.hold(loopHold)
 		if count >= maxInt-1 {
 			panic(r.newError(r.getRangeError(), "Too many values"))
 		}

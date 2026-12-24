@@ -396,6 +396,7 @@ func (r *Runtime) builtin_proxy_revocable(call FunctionCall) Value {
 					proxy.revoke()
 					return _undefined
 				}, "", 0)
+				r.keeps(revoke, proxy)
 				ret := r.NewObject()
 				ret.self._putProp("proxy", proxy.val, true, true, true)
 				ret.self._putProp("revoke", revoke, true, true, true)

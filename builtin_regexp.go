@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -24,7 +25,7 @@ func (r *Runtime) newRegexpObject(proto *Object) *regexpObject {
 func (r *Runtime) newRegExpp(pattern *regexpPattern, patternStr String, proto *Object) *regexpObject {
 	o := r.newRegexpObject(proto)
 
-	o.pattern = pattern
+	o.pattern = r.timedPattern(pattern)
 	o.source = patternStr
 
 	return o
@@ -184,6 +185,9 @@ func compileRegexpFromValueString(patternStr String, flags string) (*regexpPatte
 func compileRegexp(patternStr, flags string) (p *regexpPattern, err error) {
 	var global, ignoreCase, multiline, dotAll, sticky, unicode bool
 	var wrapper2 *regexp2Wrapper
+	if regexpTooDeep(patternStr) {
+		return nil, errors.New("Invalid regular expression: too deeply nested")
+	}
 
 	if flags != "" {
 		invalidFlags := func() {
@@ -334,10 +338,11 @@ func (r *Runtime) regexp_escape(call FunctionCall) Value {
 	if !ok {
 		panic(r.NewTypeError("RegExp.escape requires a string argument"))
 	}
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	sb.Grow(s.Length())
 	rd := &lenientUtf16Decoder{utf16Reader: s.utf16Reader()}
 	for first := true; ; first = false {
+		r.tick(loopTick)
 		c, _, err := rd.ReadRune()
 		if err != nil {
 			break
@@ -423,7 +428,7 @@ func (r *Runtime) regexpproto_compile(call FunctionCall) Value {
 		if err != nil {
 			panic(r.newSyntaxError(err.Error()))
 		}
-		this.pattern = pattern
+		this.pattern = r.timedPattern(pattern)
 		this.source = source
 	exit:
 		this.setOwnStr("lastIndex", intToValue(0), true)
@@ -461,7 +466,7 @@ func (r *Runtime) regexpproto_test(call FunctionCall) Value {
 func (r *Runtime) regexpproto_toString(call FunctionCall) Value {
 	obj := r.toObject(call.This)
 	if this := r.checkStdRegexp(obj); this != nil {
-		var sb StringBuilder
+		sb := StringBuilder{r: r}
 		sb.WriteRune('/')
 		if !this.writeEscapedSource(&sb) {
 			sb.WriteString(this.source)
@@ -489,7 +494,7 @@ func (r *Runtime) regexpproto_toString(call FunctionCall) Value {
 	}
 	pattern := nilSafe(obj.self.getStr("source", nil)).toString()
 	flags := nilSafe(obj.self.getStr("flags", nil)).toString()
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	sb.WriteRune('/')
 	sb.WriteString(pattern)
 	sb.WriteRune('/')
@@ -546,7 +551,7 @@ L:
 
 func (r *Runtime) regexpproto_getSource(call FunctionCall) Value {
 	if this, ok := r.toObject(call.This).self.(*regexpObject); ok {
-		var sb StringBuilder
+		sb := StringBuilder{r: r}
 		if this.writeEscapedSource(&sb) {
 			return sb.String()
 		}
@@ -727,6 +732,7 @@ func (r *Runtime) getGlobalRegexpMatches(rxObj *Object, s String, fullUnicode bo
 	rxObj.self.setOwnStr("lastIndex", intToValue(0), true)
 	var a []Value
 	for {
+		r.hold(loopHold)
 		res := regExpExec(rxObj, s)
 		if res == _null {
 			break
@@ -752,6 +758,7 @@ func (r *Runtime) regexpproto_stdMatcherGeneric(rxObj *Object, s String) Value {
 		}
 		ar := make([]Value, 0, len(a))
 		for _, result := range a {
+			r.hold(loopHold)
 			obj := r.toObject(result)
 			matchStr := toStringValue(nilSafe(obj.self.getIdx(valueInt(0), nil)))
 			ar = append(ar, matchStr)
@@ -794,6 +801,7 @@ func (r *Runtime) regexpproto_stdMatcher(call FunctionCall) Value {
 		}
 		a := make([]Value, 0, len(results))
 		for _, result := range results {
+			r.hold(loopHold)
 			a = append(a, s.Substring(result.indexes[0], result.indexes[1]))
 		}
 		return r.newArrayValues(a)
@@ -945,6 +953,7 @@ func (r *Runtime) regexpproto_stdSplitterGeneric(splitter *Object, s String, lim
 
 	q := p
 	for q < size {
+		r.hold(loopHold)
 		splitter.self.setOwnStr("lastIndex", intToValue(int64(q)), true)
 		z := regExpExec(splitter, s)
 		if z == _null {
@@ -966,6 +975,7 @@ func (r *Runtime) regexpproto_stdSplitterGeneric(splitter *Object, s String, lim
 				}
 				numberOfCaptures := max(toLength(z.self.getStr("length", nil))-1, 0)
 				for i := int64(1); i <= numberOfCaptures; i++ {
+					r.hold(loopHold)
 					a = append(a, nilSafe(z.self.getIdx(valueInt(i), nil)))
 					if int64(len(a)) == lim {
 						return r.newArrayValues(a)
@@ -1061,6 +1071,7 @@ func (r *Runtime) regexpproto_stdSplitter(call FunctionCall) Value {
 	}
 
 	for _, result := range results {
+		r.hold(loopHold)
 		if result.indexes[0] == result.indexes[1] {
 			// FIXME Ugh, this is a hack
 			if result.indexes[0] == 0 || result.indexes[0] == targetLength || result.indexes[0] == lastIndex {
@@ -1085,6 +1096,7 @@ func (r *Runtime) regexpproto_stdSplitter(call FunctionCall) Value {
 
 		captureCount := len(result.indexes) / 2
 		for index := 1; index < captureCount; index++ {
+			r.hold(loopHold)
 			offset := index * 2
 			var value Value
 			if result.indexes[offset] != -1 {
@@ -1127,8 +1139,9 @@ func (r *Runtime) regexpproto_stdReplacerGeneric(rxObj *Object, s, replaceStr St
 	}
 	lengthS := s.Length()
 	nextSourcePosition := 0
-	var resultBuf StringBuilder
+	resultBuf := StringBuilder{r: r}
 	for _, result := range results {
+		r.hold(loopHold)
 		obj := r.toObject(result)
 		nCaptures := max(toLength(obj.self.getStr("length", nil))-1, 0)
 		matched := nilSafe(obj.self.getIdx(valueInt(0), nil)).toString()
@@ -1142,6 +1155,7 @@ func (r *Runtime) regexpproto_stdReplacerGeneric(rxObj *Object, s, replaceStr St
 		}
 		captures = append(captures, matched)
 		for n := int64(1); n <= nCaptures; n++ {
+			r.hold(loopHold)
 			capN := nilSafe(obj.self.getIdx(valueInt(n), nil))
 			if capN != _undefined {
 				capN = toStringValue(capN)

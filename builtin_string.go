@@ -109,17 +109,20 @@ func (r *Runtime) stringproto_iterator(call FunctionCall) Value {
 func (r *Runtime) string_fromcharcode(call FunctionCall) Value {
 	b := make([]byte, len(call.Arguments))
 	for i, arg := range call.Arguments {
+		r.tick(loopTick)
 		chr := toUint16(arg)
 		if chr >= utf8.RuneSelf {
 			bb := make([]uint16, len(call.Arguments)+1)
 			bb[0] = unistring.BOM
 			bb1 := bb[1:]
 			for j := 0; j < i; j++ {
+				r.tick(loopTick)
 				bb1[j] = uint16(b[j])
 			}
 			bb1[i] = chr
 			i++
 			for j, arg := range call.Arguments[i:] {
+				r.tick(loopTick)
 				bb1[i+j] = toUint16(arg)
 			}
 			return unicodeString(bb)
@@ -131,8 +134,9 @@ func (r *Runtime) string_fromcharcode(call FunctionCall) Value {
 }
 
 func (r *Runtime) string_fromcodepoint(call FunctionCall) Value {
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	for _, arg := range call.Arguments {
+		r.tick(loopTick)
 		num := toNumberValue(arg)
 		var c rune
 		if numInt, ok := num.(valueInt); ok {
@@ -159,10 +163,11 @@ func (r *Runtime) string_raw(call FunctionCall) Value {
 	if literalSegments <= 0 {
 		return stringEmpty
 	}
-	var stringElements StringBuilder
+	stringElements := StringBuilder{r: r}
 	nextIndex := int64(0)
 	numberOfSubstitutions := int64(len(call.Arguments) - 1)
 	for {
+		r.tick(loopTick)
 		nextSeg := nilSafe(raw.self.getIdx(valueInt(nextIndex), nil)).toString()
 		stringElements.WriteString(nextSeg)
 		if nextIndex+1 == literalSegments {
@@ -246,6 +251,7 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 		allAscii = false
 	}
 	for i, arg := range call.Arguments {
+		r.tick(loopTick)
 		a, u := devirtualizeString(arg.toString())
 		if u != nil {
 			allAscii = false
@@ -257,10 +263,12 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 		}
 	}
 
+	r.reserveString(totalLen)
 	if allAscii {
 		var buf strings.Builder
 		buf.Grow(toStringLen(totalLen))
 		for _, s := range strs {
+			r.tick(loopTick)
 			buf.WriteString(s.String())
 		}
 		return asciiString(buf.String())
@@ -270,9 +278,11 @@ func (r *Runtime) stringproto_concat(call FunctionCall) Value {
 	buf[0] = unistring.BOM
 	pos := 1
 	for _, s := range strs {
+		r.tick(loopTick)
 		switch s := s.(type) {
 		case asciiString:
 			for i := 0; i < len(s); i++ {
+				r.tick(loopTick)
 				buf[pos] = uint16(s[i])
 				pos++
 			}
@@ -306,6 +316,7 @@ func (r *Runtime) stringproto_endsWith(call FunctionCall) Value {
 		return valueFalse
 	}
 	for i := 0; i < searchLength; i++ {
+		r.tick(loopTick)
 		if s.CharAt(start+i) != searchStr.CharAt(i) {
 			return valueFalse
 		}
@@ -468,6 +479,7 @@ func (r *Runtime) stringproto_normalize(call FunctionCall) Value {
 		panic(r.newError(r.getRangeError(), "The normalization form should be one of NFC, NFD, NFKC, NFKD"))
 	}
 
+	r.reserveString(safeMul(s.Length(), 4))
 	switch s := s.(type) {
 	case asciiString:
 		return s
@@ -511,6 +523,7 @@ func (r *Runtime) _stringPad(call FunctionCall, start bool) Value {
 		fillerAscii = " "
 		filler = fillerAscii
 	}
+	r.reserveString(clampInt(maxLength))
 	remaining := toIntStrict(maxLength - stringLength)
 	if fillerUnicode == nil && strUnicode == nil {
 		fl := fillerAscii.Length()
@@ -520,6 +533,7 @@ func (r *Runtime) _stringPad(call FunctionCall, start bool) Value {
 			sb.WriteString(string(strAscii))
 		}
 		for remaining >= fl {
+			r.tick(loopTick)
 			sb.WriteString(string(fillerAscii))
 			remaining -= fl
 		}
@@ -538,6 +552,7 @@ func (r *Runtime) _stringPad(call FunctionCall, start bool) Value {
 	}
 	fl := filler.Length()
 	for remaining >= fl {
+		r.tick(loopTick)
 		sb.writeString(filler)
 		remaining -= fl
 	}
@@ -574,11 +589,13 @@ func (r *Runtime) stringproto_repeat(call FunctionCall) Value {
 		return stringEmpty
 	}
 	num := toIntStrict(numInt)
+	r.reserveString(safeMul(s.Length(), num))
 	a, u := devirtualizeString(s)
 	if u == nil {
 		var sb strings.Builder
 		sb.Grow(safeMul(len(a), num))
 		for i := 0; i < num; i++ {
+			r.tick(loopTick)
 			sb.WriteString(string(a))
 		}
 		return asciiString(sb.String())
@@ -587,6 +604,7 @@ func (r *Runtime) stringproto_repeat(call FunctionCall) Value {
 	var sb unicodeStringBuilder
 	sb.Grow(safeMul(u.Length(), num))
 	for i := 0; i < num; i++ {
+		r.tick(loopTick)
 		sb.writeUnicodeString(u)
 	}
 	return sb.String()
@@ -610,18 +628,20 @@ func (r *Runtime) stringReplace(s String, found []regexpResult, newstring String
 
 	a, u := devirtualizeString(s)
 
-	var buf StringBuilder
+	buf := StringBuilder{r: r}
 
 	lastIndex := 0
 	lengthS := s.Length()
 	if rcall != nil {
 		for _, item := range found {
+			r.hold(loopHold)
 			if item.indexes[0] != lastIndex {
 				buf.WriteSubstring(s, lastIndex, item.indexes[0])
 			}
 			matchCount := len(item.indexes) / 2
 			argumentList := make([]Value, matchCount+2, matchCount+3)
 			for index := 0; index < matchCount; index++ {
+				r.tick(loopTick)
 				offset := 2 * index
 				if item.indexes[offset] != -1 {
 					if u == nil {
@@ -648,6 +668,7 @@ func (r *Runtime) stringReplace(s String, found []regexpResult, newstring String
 		}
 	} else {
 		for _, item := range found {
+			r.tick(loopTick)
 			if item.indexes[0] != lastIndex {
 				buf.WriteString(s.Substring(lastIndex, item.indexes[0]))
 			}
@@ -742,6 +763,7 @@ func (r *Runtime) stringproto_replaceAll(call FunctionCall) Value {
 
 	pos := s.index(searchStr, 0)
 	for pos != -1 {
+		r.hold(loopHold)
 		found = append(found, regexpResult{indexes: []int{pos, pos + searchLength}})
 		pos = s.index(searchStr, pos+advanceBy)
 	}
@@ -862,6 +884,11 @@ func (r *Runtime) stringproto_split(call FunctionCall) Value {
 				splitLimit = limit + 1
 			}
 
+			if sepa == "" {
+				r.reserve(len(sa), 32)
+			} else {
+				r.reserve(strings.Count(string(sa), string(sepa))+1, 32)
+			}
 			split := strings.SplitN(string(sa), string(sepa), splitLimit)
 
 			if limit > 0 && len(split) > limit {
@@ -869,6 +896,7 @@ func (r *Runtime) stringproto_split(call FunctionCall) Value {
 			}
 			valueArray = make([]Value, len(split))
 			for index, value := range split {
+				r.tick(loopTick)
 				valueArray[index] = asciiString(value)
 			}
 		} else {
@@ -893,8 +921,10 @@ func (r *Runtime) stringproto_split(call FunctionCall) Value {
 				limit = min(math.MaxInt, math.MaxUint32)
 			}
 			for ; limit > 0; limit-- {
+				r.hold(loopHold)
 				var sb strings.Builder
 				for i := range idx {
+					r.hold(loopHold)
 					if su[i] >= utf8.RuneSelf {
 						chunk := make(unicodeString, idx+1)
 						chunk[0] = unistring.BOM
@@ -905,6 +935,7 @@ func (r *Runtime) stringproto_split(call FunctionCall) Value {
 				}
 				sb.Grow(idx)
 				for i := range idx {
+					r.tick(loopTick)
 					sb.WriteByte((byte)(su[i]))
 				}
 				valueArray = append(valueArray, asciiString(sb.String()))
@@ -923,6 +954,7 @@ func (r *Runtime) stringproto_split(call FunctionCall) Value {
 				su = su[:limit]
 			}
 			for len(su) > 0 {
+				r.hold(loopHold)
 				c := su[0]
 				if c >= utf8.RuneSelf {
 					chunk := unicodeString{unistring.BOM, c}
@@ -957,6 +989,7 @@ func (r *Runtime) stringproto_startsWith(call FunctionCall) Value {
 		return valueFalse
 	}
 	for i := 0; i < searchLength; i++ {
+		r.tick(loopTick)
 		if s.CharAt(start+i) != searchStr.CharAt(i) {
 			return valueFalse
 		}
@@ -1032,6 +1065,7 @@ func (r *Runtime) stringproto_toWellFormed(call FunctionCall) Value {
 	b := make(unicodeString, len(u))
 	copy(b, u)
 	for i := idx + 1; i < len(b); i++ {
+		r.tick(loopTick)
 		c := b[i]
 		if isUTF16FirstSurrogate(c) {
 			if i+1 < len(b) && isUTF16SecondSurrogate(b[i+1]) {
@@ -1075,11 +1109,13 @@ func (r *Runtime) trimString(call FunctionCall, left, right bool) Value {
 	start, end := 0, u.Length()
 	if left {
 		for start < end && strings.ContainsRune(WhitespaceChars, rune(u[start+1])) {
+			r.tick(loopTick)
 			start++
 		}
 	}
 	if right {
 		for end > start && strings.ContainsRune(WhitespaceChars, rune(u[end])) {
+			r.tick(loopTick)
 			end--
 		}
 	}
@@ -1118,7 +1154,7 @@ func (r *Runtime) stringproto_substr(call FunctionCall) Value {
 func (r *Runtime) createHTML(call FunctionCall, tag, attribute string) Value {
 	r.checkObjectCoercible(call.This)
 	s := call.This.toString()
-	var sb StringBuilder
+	sb := StringBuilder{r: r}
 	sb.writeASCII("<")
 	sb.writeASCII(tag)
 	if attribute != "" {
@@ -1128,6 +1164,7 @@ func (r *Runtime) createHTML(call FunctionCall, tag, attribute string) Value {
 		sb.writeASCII(`="`)
 		start := 0
 		for {
+			r.tick(loopTick)
 			idx := v.index(asciiString(`"`), start)
 			if idx < 0 {
 				break

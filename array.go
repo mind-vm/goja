@@ -89,6 +89,7 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 		if a.propValueCount > 0 {
 			// Slow path
 			for i := len(a.values) - 1; i >= int(l); i-- {
+				a.val.runtime.tick(loopTick)
 				if prop, ok := a.values[i].(*valueProperty); ok {
 					if !prop.configurable {
 						l = uint32(i) + 1
@@ -108,6 +109,7 @@ func (a *arrayObject) _setLengthInt(l uint32, throw bool) bool {
 		} else {
 			ar := a.values[l:len(a.values)]
 			for i := range ar {
+				a.val.runtime.tick(loopTick)
 				ar[i] = nil
 			}
 			a.values = a.values[:l]
@@ -339,6 +341,7 @@ func (a *arrayObject) iterateStringKeys() iterNextFunc {
 
 func (a *arrayObject) stringKeys(all bool, accum []Value) []Value {
 	for i, prop := range a.values {
+		a.val.runtime.hold(loopHold)
 		name := strconv.Itoa(i)
 		if prop != nil {
 			if !all {
@@ -408,7 +411,9 @@ func (a *arrayObject) expand(idx uint32) bool {
 					}
 				}
 				tl := int(targetLen)
-				newValues := make([]Value, tl, growCap(tl, len(a.values), cap(a.values)))
+				newCap := growCap(tl, len(a.values), cap(a.values))
+				a.val.runtime.reserveValues(newCap)
+				newValues := make([]Value, tl, newCap)
 				copy(newValues, a.values)
 				a.values = newValues
 			}
@@ -540,12 +545,14 @@ func (a *arrayObject) export(ctx *objectExportCtx) interface{} {
 	ctx.put(a.val, arr)
 	if a.propValueCount == 0 && a.length == uint32(len(a.values)) && uint32(a.objCount) == a.length {
 		for i, v := range a.values {
+			a.val.runtime.tick(loopTick)
 			if v != nil {
 				arr[i] = exportValue(v, ctx)
 			}
 		}
 	} else {
 		for i := uint32(0); i < a.length; i++ {
+			a.val.runtime.tick(loopTick)
 			v := a.getIdx(valueInt(i), nil)
 			if v != nil {
 				arr[i] = exportValue(v, ctx)
@@ -577,6 +584,7 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 		}
 		ctx.putTyped(a.val, typ, dst.Interface())
 		for i := range l {
+			a.val.runtime.tick(loopTick)
 			if i >= len(a.values) {
 				break
 			}
@@ -597,6 +605,7 @@ func (a *arrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.Type, 
 func (a *arrayObject) setValuesFromSparse(items []sparseArrayItem, newMaxIdx uint32) {
 	a.values = make([]Value, newMaxIdx+1)
 	for _, item := range items {
+		a.val.runtime.tick(loopTick)
 		a.values[item.idx] = item.value
 	}
 	a.objCount = uint32(len(items))

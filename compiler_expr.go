@@ -1,6 +1,7 @@
 package goja
 
 import (
+	"math"
 	"math/big"
 
 	"github.com/dop251/goja/ast"
@@ -2451,6 +2452,9 @@ func (c *compiler) evalConst(expr compiledExpr) (Value, *Exception) {
 	}
 	if c.evalVM == nil {
 		c.evalVM = New().vm
+		// Constants are folded for no Runtime in particular, so there is no limit to
+		// hold them to but one of its own: 3n**100000000n would take minutes.
+		c.evalVM.r.lim.memory = math.MaxInt64
 	}
 	var savedPrg *Program
 	createdPrg := false

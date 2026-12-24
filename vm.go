@@ -55,6 +55,8 @@ type tryFrame struct {
 
 	callStackLen, iterLen, refLen uint32
 
+	held, depth int // see limits
+
 	sp      int32
 	stash   *stash
 	privEnv *privateEnv
@@ -764,6 +766,8 @@ func (vm *vm) halted() bool {
 }
 
 func (vm *vm) run() {
+	vm.r.enter()
+	defer vm.r.leave1()
 	if vm.profTracker != nil && !vm.runWithProfiler() {
 		return
 	}
@@ -775,6 +779,7 @@ func (vm *vm) run() {
 				return
 			}
 			count = 100
+			vm.r.tick(vmTick)
 		} else {
 			count--
 		}
@@ -789,14 +794,18 @@ func (vm *vm) run() {
 	}
 
 	if interrupted {
-		vm.interruptLock.Lock()
-		v := &InterruptedError{
-			iface: vm.interruptVal,
-		}
-		v.stack = vm.captureStack(nil, 0)
-		vm.interruptLock.Unlock()
-		panic(v)
+		vm.panicInterrupted()
 	}
+}
+
+func (vm *vm) panicInterrupted() {
+	vm.interruptLock.Lock()
+	v := &InterruptedError{
+		iface: vm.interruptVal,
+	}
+	v.stack = vm.captureStack(nil, 0)
+	vm.interruptLock.Unlock()
+	panic(v)
 }
 
 func (vm *vm) runWithProfiler() bool {
@@ -911,6 +920,8 @@ func (vm *vm) captureAsyncStack(stack []StackFrame, runner *asyncRunner) []Stack
 
 func (vm *vm) pushTryFrame(catchPos, finallyPos int32) {
 	vm.tryStack = append(vm.tryStack, tryFrame{
+		held:         vm.r.lim.held,
+		depth:        vm.r.lim.depth,
 		callStackLen: uint32(len(vm.callStack)),
 		iterLen:      uint32(len(vm.iterStack)),
 		refLen:       uint32(len(vm.refStack)),
@@ -965,6 +976,7 @@ func (vm *vm) handleThrow(arg interface{}) *Exception {
 				ctx.prg, ctx.newTarget, ctx.result, ctx.pc, ctx.sb, ctx.args
 			vm.callStack = vm.callStack[:tf.callStackLen]
 		}
+		vm.r.lim.held = tf.held
 		vm.sp = int(tf.sp)
 		vm.stash = tf.stash
 		vm.privEnv = tf.privEnv
@@ -1432,7 +1444,7 @@ func (_add) exec(vm *vm) {
 		if !isRightString {
 			rightString = right.toString()
 		}
-		ret = leftString.Concat(rightString)
+		ret = vm.r.checkedString(leftString.Concat(rightString))
 	} else {
 		switch left := left.(type) {
 		case valueInt:
@@ -1541,7 +1553,7 @@ func (_mul) exec(vm *vm) {
 		}
 	case *valueBigInt:
 		if right, ok := right.(*valueBigInt); ok {
-			result = (*valueBigInt)(new(big.Int).Mul((*big.Int)(left), (*big.Int)(right)))
+			result = (*valueBigInt)(new(big.Int).Mul(vm.r.factor(left, right), (*big.Int)(right)))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -1573,7 +1585,7 @@ func (_exp) exec(vm *vm) {
 			if (*big.Int)(y).Cmp(big0) < 0 {
 				panic(vm.r.newError(vm.r.getRangeError(), "exponent must be positive"))
 			}
-			result = (*valueBigInt)(new(big.Int).Exp((*big.Int)(x), (*big.Int)(y), nil))
+			result = (*valueBigInt)(new(big.Int).Exp(vm.r.base(x, y), (*big.Int)(y), nil))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -1925,7 +1937,7 @@ func (_sal) exec(vm *vm) {
 
 	if left, ok := left.(*valueBigInt); ok {
 		if right, ok := right.(*valueBigInt); ok {
-			result = (*valueBigInt)(bigIntShift((*big.Int)(left), (*big.Int)(right)))
+			result = (*valueBigInt)(bigIntShift(vm.r.shifted((*big.Int)(left), (*big.Int)(right)), (*big.Int)(right)))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -1951,7 +1963,7 @@ func (_sar) exec(vm *vm) {
 
 	if left, ok := left.(*valueBigInt); ok {
 		if right, ok := right.(*valueBigInt); ok {
-			result = (*valueBigInt)(bigIntShift((*big.Int)(left), new(big.Int).Neg((*big.Int)(right))))
+			result = (*valueBigInt)(bigIntShift(vm.r.shifted((*big.Int)(left), new(big.Int).Neg((*big.Int)(right))), new(big.Int).Neg((*big.Int)(right))))
 			goto end
 		}
 		panic(errMixBigIntType)
@@ -3000,9 +3012,12 @@ func (_newArrayFromIter) exec(vm *vm) {
 	vm.iterStack[l] = iterStackItem{}
 	vm.iterStack = vm.iterStack[:l]
 	if iter.iterator != nil {
+		held := vm.r.lim.held
 		iter.iterate(func(val Value) {
+			vm.r.hold(loopHold)
 			values = append(values, val)
 		})
+		vm.r.lim.held = held
 	}
 	vm.push(vm.r.newArrayValues(values))
 	vm.pc++
@@ -5515,6 +5530,7 @@ func (r *Runtime) copyDataProperties(target, source Value) {
 	}
 	sourceObj := source.ToObject(r)
 	for item, next := iterateEnumerableProperties(sourceObj)(); next != nil; item, next = next() {
+		r.tick(entryHold)
 		createDataPropertyOrThrow(targetObj, item.name, item.value)
 	}
 }
@@ -5620,6 +5636,8 @@ func (n concatStrings) exec(vm *vm) {
 	}
 
 	vm.sp -= int(n) - 1
+	vm.r.reserveString(length)
+	vm.r.lim.held -= max(length, 0) * 2 // it is on the stack in a moment
 	if allAscii {
 		var buf strings.Builder
 		buf.Grow(toStringLen(length))

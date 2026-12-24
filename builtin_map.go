@@ -202,6 +202,7 @@ func (r *Runtime) mapProto_forEach(call FunctionCall) Value {
 	t := call.Argument(1)
 	iter := mo.m.newIter()
 	for {
+		r.tick(loopTick)
 		entry := iter.next()
 		if entry == nil {
 			break
@@ -255,6 +256,7 @@ func (r *Runtime) builtin_newMap(args []Value, newTarget *Object) *Object {
 			i1 := valueInt(1)
 			if adder == r.global.mapAdder {
 				iter.iterate(func(item Value) {
+					r.hold(entryHold)
 					itemObj := r.toObject(item)
 					k := nilSafe(itemObj.self.getIdx(i0, nil))
 					v := nilSafe(itemObj.self.getIdx(i1, nil))
@@ -262,6 +264,7 @@ func (r *Runtime) builtin_newMap(args []Value, newTarget *Object) *Object {
 				})
 			} else {
 				iter.iterate(func(item Value) {
+					r.hold(entryHold)
 					itemObj := r.toObject(item)
 					k := nilSafe(itemObj.self.getIdx(i0, nil))
 					v := nilSafe(itemObj.self.getIdx(i1, nil))
@@ -278,6 +281,7 @@ func (r *Runtime) map_groupBy(call FunctionCall) Value {
 	o := r.builtin_newMap(nil, r.getMap())
 	mo := o.self.(*mapObject)
 	for i, key := range keys {
+		r.hold(entryHold)
 		mo.m.set(key, r.newArrayValues(groups[i]))
 	}
 	return o

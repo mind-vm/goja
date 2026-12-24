@@ -87,6 +87,7 @@ func (r *Runtime) symbol_keyfor(call FunctionCall) Value {
 		panic(r.NewTypeError("%s is not a symbol", arg.String()))
 	}
 	for key, s := range r.symbolRegistry {
+		r.tick(loopTick)
 		if s == sym {
 			return stringValueFromRaw(key)
 		}
@@ -156,6 +157,7 @@ func (r *Runtime) createSymbol(val *Object) objectImpl {
 		SymToStringTag,
 		SymUnscopables,
 	} {
+		r.hold(loopHold)
 		n := s.desc.(asciiString)
 		n = n[len("Symbol."):]
 		o._putProp(unistring.String(n), s, false, false, false)

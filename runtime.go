@@ -214,6 +214,10 @@ type Runtime struct {
 	// Stack for tracking objects currently being converted to string
 	// to detect and handle circular references
 	toStringStack []*Object
+
+	lim limits
+	// What the queued jobs, and those running now, hold in their closures.
+	jobRefs, runningRefs []any
 }
 
 type StackFrame struct {
@@ -454,6 +458,7 @@ func (r *Runtime) getIteratorPrototype() *Object {
 }
 
 func (r *Runtime) init() {
+	r.lim.maxDepth = DefaultMaxNativeDepth
 	r.rand = rand.Float64
 	r.now = time.Now
 
@@ -2916,6 +2921,7 @@ type iteratorRecord struct {
 	iterator *Object
 	next     func(FunctionCall) Value
 	nextRes  func(Value) (Value, bool)
+	nextFn   Value // what next calls, for the measurement of memory
 }
 
 func (r *Runtime) wrapIterSeq(nextFunc reflect.Value) (func(Value) (Value, bool), func()) {
@@ -3083,7 +3089,7 @@ func (r *Runtime) createAsyncFromSyncIterator(syncIter *iteratorRecord) *iterato
 		return pcap.promise
 	}
 	iter := r.NewObject()
-	iter.self._putProp("return", r.newNativeFunc(ret, "return", 0), true, false, true)
+	iter.self._putProp("return", r.keeps(r.newNativeFunc(ret, "return", 0), syncIter), true, false, true)
 	return &iteratorRecord{iterator: iter, next: next}
 }
 
@@ -3098,6 +3104,7 @@ func iteratorValue(iterResult *Object) Value {
 func (ir *iteratorRecord) iterate(step func(Value)) {
 	r := ir.iterator.runtime
 	for {
+		r.tick(loopTick)
 		if ir.next == nil {
 			panic(r.NewTypeError("iterator.next is missing or not a function"))
 		}
@@ -3161,6 +3168,7 @@ func (r *Runtime) ForOf(iterable Value, step func(curValue Value) (continueItera
 func (r *Runtime) forOfMethod(iterable Value, method func(FunctionCall) Value, step func(curValue Value) (continueIteration bool)) {
 	iter := r.getIterator(iterable, method)
 	for {
+		r.tick(loopTick)
 		value, ex := iter.step()
 		if ex != nil {
 			panic(ex)
@@ -3203,17 +3211,20 @@ func (r *Runtime) leave() {
 	var jobs []func()
 	for len(r.jobQueue) > 0 {
 		jobs, r.jobQueue = r.jobQueue, jobs[:0]
+		r.runningRefs, r.jobRefs = r.jobRefs, nil
 		for _, job := range jobs {
 			job()
 		}
 	}
-	r.jobQueue = nil
+	r.jobQueue, r.jobRefs, r.runningRefs = nil, nil, nil
+	r.lim.held, r.lim.depth = 0, 0
 	r.vm.stack = nil
 }
 
 // called when the top level function returns (i.e. control is passed outside the Runtime) but it was due to an interrupt
 func (r *Runtime) leaveAbrupt() {
-	r.jobQueue = nil
+	r.jobQueue, r.jobRefs, r.runningRefs = nil, nil, nil
+	r.lim.held, r.lim.depth = 0, 0
 	r.ClearInterrupt()
 }
 
@@ -3342,6 +3353,7 @@ func (r *Runtime) iterableToList(iterable Value, method func(FunctionCall) Value
 	iter := r.getIterator(iterable, method)
 	var values []Value
 	iter.iterate(func(item Value) {
+		r.hold(loopHold)
 		values = append(values, item)
 	})
 	return values
@@ -3596,6 +3608,7 @@ func (r *Runtime) getPrototypeFromCtor(newTarget, defCtor, defProto *Object) *Ob
 	}
 	proto := newTarget.self.getStr("prototype", nil)
 	if obj, ok := proto.(*Object); ok {
+		r.checkPrototype(obj)
 		return obj
 	}
 	r.checkFunctionRealm(newTarget)

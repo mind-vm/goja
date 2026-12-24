@@ -38,6 +38,7 @@ func (a *sparseArrayObject) _setLengthInt(l uint32, throw bool) bool {
 		if a.propValueCount > 0 {
 			// Slow path
 			for i := len(a.items) - 1; i >= 0; i-- {
+				a.val.runtime.tick(loopTick)
 				item := a.items[i]
 				if item.idx < l {
 					break
@@ -58,6 +59,7 @@ func (a *sparseArrayObject) _setLengthInt(l uint32, throw bool) bool {
 
 	aa := a.items[idx:]
 	for i := range aa {
+		a.val.runtime.tick(loopTick)
 		aa[i].value = nil
 	}
 	a.items = a.items[:idx]
@@ -278,11 +280,13 @@ func (a *sparseArrayObject) iterateStringKeys() iterNextFunc {
 func (a *sparseArrayObject) stringKeys(all bool, accum []Value) []Value {
 	if all {
 		for _, item := range a.items {
+			a.val.runtime.hold(loopHold)
 			accum = append(accum, asciiString(strconv.FormatUint(uint64(item.idx), 10)))
 		}
 		accum = append(accum, stringValueLength)
 	} else {
 		for _, item := range a.items {
+			a.val.runtime.hold(loopHold)
 			if prop, ok := item.value.(*valueProperty); ok && !prop.enumerable {
 				continue
 			}
@@ -296,6 +300,7 @@ func (a *sparseArrayObject) stringKeys(all bool, accum []Value) []Value {
 func (a *sparseArrayObject) setValues(values []Value, objCount uint32) {
 	a.items = make([]sparseArrayItem, 0, objCount)
 	for i, val := range values {
+		a.val.runtime.hold(loopHold)
 		if val != nil {
 			a.items = append(a.items, sparseArrayItem{
 				idx:   uint32(i),
@@ -465,8 +470,10 @@ func (a *sparseArrayObject) export(ctx *objectExportCtx) interface{} {
 	ctx.put(a.val, arr)
 	var prevIdx uint32
 	for _, item := range a.items {
+		a.val.runtime.tick(loopTick)
 		idx := item.idx
 		for i := prevIdx; i < idx; i++ {
+			a.val.runtime.tick(loopTick)
 			if a.prototype != nil {
 				if v := a.prototype.self.getIdx(valueInt(i), nil); v != nil {
 					arr[i] = exportValue(v, ctx)
@@ -483,6 +490,7 @@ func (a *sparseArrayObject) export(ctx *objectExportCtx) interface{} {
 		prevIdx = idx + 1
 	}
 	for i := prevIdx; i < a.length; i++ {
+		a.val.runtime.tick(loopTick)
 		if a.prototype != nil {
 			if v := a.prototype.self.getIdx(valueInt(i), nil); v != nil {
 				arr[i] = exportValue(v, ctx)
@@ -501,6 +509,7 @@ func (a *sparseArrayObject) exportType() reflect.Type {
 // for object types it does not recognise it returns true.
 func protoChainHasIdxProps(proto *Object) bool {
 	for proto != nil {
+		proto.runtime.tick(loopTick)
 		switch p := proto.self.(type) {
 		case *arrayObject:
 			if p.objCount > 0 || p.propValueCount > 0 {
@@ -541,6 +550,7 @@ func (a *sparseArrayObject) exportToArrayOrSlice(dst reflect.Value, typ reflect.
 		}
 		ctx.putTyped(a.val, typ, dst.Interface())
 		for _, item := range a.items {
+			a.val.runtime.tick(loopTick)
 			idx := item.idx
 			i := toIntStrict(int64(idx))
 			if i >= l {
