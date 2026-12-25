@@ -360,3 +360,20 @@ func BenchmarkLimits(b *testing.B) {
 		}
 	}
 }
+
+// Growing the stack must not copy it so often that the limit is only reached
+// long after anybody stopped waiting. Counted in bytes, since time varies.
+func TestDeepRecursionReachesTheLimitSoon(t *testing.T) {
+	const limit = 16 << 20
+	r := New()
+	r.SetMemoryLimit(limit)
+	before := r.processAllocs()
+	_, err := r.RunString(`(function f() { return f() + 1; })()`)
+	var m *MemoryLimitError
+	if !errors.As(err, &m) {
+		t.Fatalf("got %v, want a MemoryLimitError", err)
+	}
+	if n := r.processAllocs() - before; n > 20*limit {
+		t.Fatalf("allocated %d MB to fill %d MB", n>>20, limit>>20)
+	}
+}

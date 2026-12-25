@@ -21,7 +21,10 @@ const (
 
 	// What the process may take at its peak, heap and stacks together. The
 	// limit is on what a script holds; garbage and the collector come on top.
-	attackPeak = 6 * attackMemory
+	// An array that grows is there twice while it is copied, with its numbers
+	// beside it, about three times the limit; and Go's collector lets the heap
+	// double from there. When it runs is chance, so most runs stay well below.
+	attackPeak = 7 * attackMemory
 	// How late a script may end after its time is up.
 	attackGrace = 4 * time.Second
 )
