@@ -1,0 +1,51 @@
+# The original changes fast and publishes security fixes that do not reach this
+# fork by themselves. Once a week this merges what is new into a branch, runs
+# the tests, attack scripts included, and says so in an issue. It merges nothing
+# into main: a person reads what comes in and opens the pull request, which the
+# organization does not let a workflow do.
+name: Upstream
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+concurrency: upstream
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: upstream-update
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 1.26.x
+          check-latest: true
+      - name: Merge
+        id: merge
+        run: ./.github/upstream.sh
+      - name: Checkout tc39 tests
+        if: steps.merge.outputs.state == 'merged'
+        run: ./.tc39_test262_checkout.sh
+      # A push with this token starts no other workflow, so the tests run here.
+      - name: Test
+        id: test
+        if: steps.merge.outputs.state == 'merged'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          go vet ./...
+          go test ./... 2>&1 | tee test.log
+      - name: Report
+        if: steps.merge.outputs.state != 'current'
+        env:
+          STATE: ${{ steps.merge.outputs.state }}
+          TESTS: ${{ steps.test.outcome }}
+        run: ./.github/upstream-report.sh
