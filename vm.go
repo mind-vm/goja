@@ -590,7 +590,10 @@ func (s *valueStack) expand(idx int) {
 		if idx < 1024 {
 			newCap = idx * 2
 		} else {
-			newCap = (idx + 1025) &^ 1023
+			// By a share, not by a fixed step: a fixed one copies the whole stack
+			// every few hundred calls, so a deep recursion takes time with the
+			// square of its depth and reaches no memory limit while anyone waits.
+			newCap = (idx + idx/4 + 1024) &^ 1023
 		}
 		n := make([]Value, idx, newCap)
 		copy(n, *s)
